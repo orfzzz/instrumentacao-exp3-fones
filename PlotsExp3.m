@@ -4,6 +4,7 @@
 %     Dados_ATM20X_Vitor_2026-11-06.mat      Dados_HD600_Jessica_2026-11-06.mat
 %     Dados_HyperXCloud_Lucas_2026-11-06.mat Dados_HD650_Grupo01_2026-11-06.mat
 %     ATH-M20x_internet.csv  HD600_internet.csv  HyperX_Cloud_internet.csv  HD650_internet.csv
+%     <fone>_internet_<fonte>.csv            -> outras fontes do AutoEq, usadas na seção 4
 %  Precisa da ITA-Toolbox no path e do MATLAB R2020a ou mais novo.
 %  Todas as figuras são salvas em PDF na pasta "figs" (criada se não existir).
 %
@@ -17,7 +18,7 @@
 %   1b) RIs_Janelamento_<fone>.pdf       -> RIs das 3 reposições e a janela híbrida
 %   2) medida_<fone>.pdf                 -> FRF medida: 3 reposições e média
 %   3) internet_<fone>.pdf               -> FRF da internet
-%   4) <fone>_vs_internet.pdf            -> média medida x internet
+%   4) <fone>_vs_internet.pdf            -> média medida x internet (todas as fontes do AutoEq)
 %   5) <fone>_vs_HD650.pdf               -> média do fone x média do HD650
 %   6) comparacao_geral.pdf              -> médias dos 4 fones
 
@@ -38,6 +39,14 @@ fones = {'ATH-M20x',     'Dados_ATM20X_Vitor_2026-11-06.mat',       'ATH-M20x_in
          'HyperX Cloud', 'Dados_HyperXCloud_Lucas_2026-11-06.mat',  'HyperX_Cloud_internet.csv', 'Filk',         'HyperXCloud';
          'HD650',        'Dados_HD650_Grupo01_2026-11-06.mat',      'HD650_internet.csv',        'oratory1990',  'HD650'};
 iRef = 4;                      % HD650 é a referência
+
+% Outras fontes do AutoEq para cada fone (arquivo <fone>_internet_<fonte>.csv), usadas na seção 4.
+% A Crinacle não entra: o AutoEq não publica os dados dela, só os filtros de equalização.
+fontesExtra = {{'Rtings'};                                                                     % ATH-M20x
+               {'Rtings', 'Innerfidelity', 'HeadphoneCom', 'Filk', 'SuperReview', ...
+                'AuricularesArgentina', 'Kuulokenurkka'};                                      % HD600
+               {};                                                                             % HyperX Cloud (só Filk)
+               {'Rtings', 'Innerfidelity', 'HeadphoneCom', 'Kuulokenurkka', 'AuricularesArgentina'}}; % HD650
 
 fNorm   = 1000;                % normalização em 1 kHz
 fracOit = 12;                  % suavização em 1/12 de oitava (0 = sem suavização)
@@ -192,6 +201,18 @@ for i = 1:nF
     [fNet{i}, LNet{i}] = lerInternet(fullfile(pastaDados, fones{i,3}));
     LNet{i} = LNet{i} - interp1(fNet{i}, LNet{i}, fNorm);
 end
+% todas as fontes de cada fone numa grade comum (a principal na 1a coluna)
+fG = logspace(log10(fLim(1)), log10(fLim(2)), 600)';
+LG = cell(nF,1);  nomesNet = cell(nF,1);
+for i = 1:nF
+    LG{i} = interp1(fNet{i}, LNet{i}, fG);
+    nomesNet{i} = [fones(i,4), fontesExtra{i}];
+    base = erase(fones{i,3}, '.csv');
+    for k = 1:numel(fontesExtra{i})
+        [fe, Le] = lerInternet(fullfile(pastaDados, sprintf('%s_%s.csv', base, fontesExtra{i}{k})));
+        LG{i}(:,end+1) = interp1(fe, Le - interp1(fe, Le, fNorm), fG);
+    end
+end
 
 %% ===================== 2) FRF medida de cada fone =====================
 for i = 1:nF
@@ -221,15 +242,36 @@ for i = 1:nF
 end
 
 %% ===================== 4) Medido x internet (os quatro fones) =====================
+% Faixa cinza: entre a menor e a maior das curvas da internet de cada fone (todas as fontes).
+% Linhas cinza: cada fonte; tracejada preta: a fonte principal (a mesma da seção 3).
+fVal = [1500 3000 10500];      % vales do medido, conferidos contra a faixa da internet
 for i = 1:nF
+    nS  = size(LG{i}, 2);
     fig = novaFigura();
     for o = 1:2
         subplot(1,2,o); hold on
-        semilogx(fMed{i}, med{i,o}, 'Color', cores(1,:), 'LineWidth', 1.2);
-        semilogx(fNet{i}, LNet{i},  '--k',               'LineWidth', 1.2);
+        h = gobjects(0);  nomes = {};
+        if nS > 1
+            lo = min(LG{i}, [], 2);  hi = max(LG{i}, [], 2);
+            h(end+1) = fill([fG; flipud(fG)], [lo; flipud(hi)], [0.85 0.85 0.85], 'EdgeColor', 'none');
+            nomes{end+1} = sprintf('Faixa da internet (%d fontes)', nS);
+            hx = semilogx(fG, LG{i}(:,2:end), 'Color', [0.55 0.55 0.55], 'LineWidth', 0.6);
+            h(end+1) = hx(1);  nomes{end+1} = 'Outras fontes';
+        end
+        h(end+1) = semilogx(fG, LG{i}(:,1), '--k', 'LineWidth', 1.2);
+        nomes{end+1} = sprintf('Internet (%s)', fones{i,4});
+        h(end+1) = semilogx(fMed{i}, med{i,o}, 'Color', cores(1,:), 'LineWidth', 1.4);
+        nomes{end+1} = 'Medido (média)';
         formata(fLim, yLimFRF, yLabFRF, ...
             sprintf('%s - %s: medido x internet', orelhas{o,2}, fones{i,1}));
-        legend({'Medido (média)', sprintf('Internet (%s)', fones{i,4})}, 'Location', 'southwest');
+        legend(h, nomes, 'Location', 'southwest');
+
+        % medido menos a faixa da internet nos vales (negativo = abaixo de todas as fontes)
+        Lm = interp1(fMed{i}, med{i,o}, fVal(:));
+        Li = interp1(fG, LG{i}, fVal(:));            % uma linha por frequência, uma coluna por fonte
+        fprintf('  %s %s: medido - mín. internet em %s Hz = %s dB (faixa: %s dB)\n', fones{i,1}, ...
+            orelhas{o,1}, mat2str(fVal), mat2str((Lm - min(Li,[],2))', 2), ...
+            mat2str(round((max(Li,[],2) - min(Li,[],2))')));
     end
     salva(fig, pastaFigs, [fones{i,5} '_vs_internet']);
 end
