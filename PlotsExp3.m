@@ -5,6 +5,7 @@
 %     Dados_HyperXCloud_Lucas_2026-11-06.mat Dados_HD650_Grupo01_2026-11-06.mat
 %     ATH-M20x_internet.csv  HD600_internet.csv  HyperX_Cloud_internet.csv  HD650_internet.csv
 %     <fone>_internet_<fonte>.csv            -> outras fontes do AutoEq, usadas na seção 4
+%     cd_hats/LFR_L.ADA, LFR_R.ADA, DFR.ADA  -> CD de fábrica do HATS (seção 7; não vai para o GitHub)
 %  Precisa da ITA-Toolbox no path e do MATLAB R2020a ou mais novo.
 %  Todas as figuras são salvas em PDF na pasta "figs" (criada se não existir).
 %
@@ -18,9 +19,11 @@
 %   1b) RIs_Janelamento_<fone>.pdf       -> RIs das 3 reposições e a janela híbrida
 %   2) medida_<fone>.pdf                 -> FRF medida: 3 reposições e média
 %   3) internet_<fone>.pdf               -> FRF da internet
-%   4) <fone>_vs_internet.pdf            -> média medida x internet (todas as fontes do AutoEq)
+%   4) <fone>_vs_internet.pdf            -> média medida x internet (todas as fontes do AutoEq),
+%                                           com o medido alinhado onde mais se parece com a internet
 %   5) <fone>_vs_HD650.pdf               -> média do fone x média do HD650
 %   6) comparacao_geral.pdf              -> médias dos 4 fones
+%   7) cd_hats.pdf                       -> respostas de fábrica das orelhas (CD) e diferença L - R
 
 clear; close all; clc
 
@@ -245,8 +248,20 @@ end
 % Faixa cinza: entre a menor e a maior das curvas da internet de cada fone (todas as fontes).
 % Linhas cinza: cada fonte; tracejada preta: a fonte principal (a mesma da seção 3).
 fVal = [1500 3000 10500];      % vales do medido, conferidos contra a faixa da internet
+% O medido é deslocado para coincidir com a internet (mediana das fontes) no trecho de 1 oitava,
+% dentro de fBusca, em que a diferença entre os dois varia menos (onde as formas mais se parecem).
+% O trecho é o mesmo para L e R; fBusca fica acima da região da vedação e abaixo dos vales.
+fBusca = [150 1200];
 for i = 1:nF
     nS  = size(LG{i}, 2);
+    % oitava de menor desvio-padrão da diferença medido - internet (soma das duas orelhas)
+    d = [interp1(fMed{i}, med{i,1}, fG), interp1(fMed{i}, med{i,2}, fG)] - median(LG{i}, 2);
+    melhor = inf;
+    for c = find(fG >= fBusca(1)*sqrt(2) & fG <= fBusca(2)/sqrt(2))'
+        w = fG >= fG(c)/sqrt(2) & fG <= fG(c)*sqrt(2);
+        if sum(std(d(w,:))) < melhor, melhor = sum(std(d(w,:))); wAj = w; fc = fG(c); end
+    end
+    desl = mean(d(wAj,:));                           % um deslocamento por orelha
     fig = novaFigura();
     for o = 1:2
         subplot(1,2,o); hold on
@@ -260,14 +275,17 @@ for i = 1:nF
         end
         h(end+1) = semilogx(fG, LG{i}(:,1), '--k', 'LineWidth', 1.2);
         nomes{end+1} = sprintf('Internet (%s)', fones{i,4});
-        h(end+1) = semilogx(fMed{i}, med{i,o}, 'Color', cores(1,:), 'LineWidth', 1.4);
-        nomes{end+1} = 'Medido (média)';
-        formata(fLim, yLimFRF, yLabFRF, ...
+        Laj = med{i,o} - desl(o);
+        h(end+1) = semilogx(fMed{i}, Laj, 'Color', cores(1,:), 'LineWidth', 1.4);
+        nomes{end+1} = sprintf('Medido, alinhado em %.0f-%.0f Hz', fc/sqrt(2), fc*sqrt(2));
+        formata(fLim, yLimFRF, 'Amplitude normalizada (dB ref. 1)', ...
             sprintf('%s - %s: medido x internet', orelhas{o,2}, fones{i,1}));
         legend(h, nomes, 'Location', 'southwest');
+        fprintf('  %s %s: alinhado em %.0f-%.0f Hz (deslocamento %.1f dB)\n', ...
+            fones{i,1}, orelhas{o,1}, fc/sqrt(2), fc*sqrt(2), -desl(o));
 
         % medido menos a faixa da internet nos vales (negativo = abaixo de todas as fontes)
-        Lm = interp1(fMed{i}, med{i,o}, fVal(:));
+        Lm = interp1(fMed{i}, Laj, fVal(:));
         Li = interp1(fG, LG{i}, fVal(:));            % uma linha por frequência, uma coluna por fonte
         fprintf('  %s %s: medido - mín. internet em %s Hz = %s dB (faixa: %s dB)\n', fones{i,1}, ...
             orelhas{o,1}, mat2str(fVal), mat2str((Lm - min(Li,[],2))', 2), ...
@@ -302,6 +320,46 @@ for o = 1:2
 end
 salva(fig, pastaFigs, 'comparacao_geral');
 
+%% ===================== 7) CD do HATS: respostas de fábrica das orelhas =====================
+% Calibração individual de fábrica (26/11/2009), no CD da B&K que acompanha o HATS 4128-C:
+%   LFR_L, LFR_R = resposta de campo livre (0°) até o tímpano de cada orelha; DFR = campo difuso (típica).
+% Os arquivos do CD não vão para o GitHub: copie-os para dados/cd_hats/ para gerar esta figura.
+pastaCD = fullfile(pastaDados, 'cd_hats');
+if exist(fullfile(pastaCD, 'LFR_L.ADA'), 'file')
+    [fL, LL] = lerADA(fullfile(pastaCD, 'LFR_L.ADA'));
+    [fR, LR] = lerADA(fullfile(pastaCD, 'LFR_R.ADA'));
+    [fD, LD] = lerADA(fullfile(pastaCD, 'DFR.ADA'));
+    fig = novaFigura();
+    subplot(1,2,1); hold on
+    xline([1500 3000], ':', 'Color', [0.5 0.5 0.5], 'HandleVisibility', 'off');
+    semilogx(fL, LL, 'Color', cores(4,:), 'LineWidth', 1.4);
+    semilogx(fR, LR, 'Color', cores(5,:), 'LineWidth', 1.4);
+    semilogx(fD, LD, '--', 'Color', [0.45 0.45 0.45], 'LineWidth', 1.2);
+    formata([20 20000], [-10 25], 'Magnitude (dB)', 'Orelhas do HATS - CD de fábrica (2009)');
+    legend({'Campo livre, orelha L', 'Campo livre, orelha R', 'Campo difuso (típica)'}, 'Location', 'northwest');
+
+    % diferença L - R: fábrica x medida (média dos quatro fones)
+    dCD  = interp1(fL, LL, fG) - interp1(fR, LR, fG);
+    dMed = zeros(numel(fG), nF);
+    for i = 1:nF, dMed(:,i) = interp1(fMed{i}, med{i,1} - med{i,2}, fG); end
+    subplot(1,2,2); hold on
+    xline([1500 3000], ':', 'Color', [0.5 0.5 0.5], 'HandleVisibility', 'off');
+    semilogx(fG, mean(dMed, 2), 'Color', cores(1,:), 'LineWidth', 1.4);
+    semilogx(fG, dCD, '--k', 'LineWidth', 1.2);
+    formata(fLim, [-20 10], 'Diferença L - R (dB)', 'Diferença entre as orelhas: medida x CD');
+    legend({'Medida (média dos 4 fones)', 'CD de fábrica (campo livre)'}, 'Location', 'southwest');
+    salva(fig, pastaFigs, 'cd_hats');
+
+    fV = [1000 1500 3000 5000 10500];
+    fprintf('  CD: LFR L = %s dB, LFR R = %s dB em %s Hz\n', mat2str(interp1(fL, LL, fV), 3), ...
+        mat2str(interp1(fR, LR, fV), 3), mat2str(fV));
+    fprintf('  L - R: CD = %s dB | medida = %s dB; maior |L - R| do CD até 10 kHz = %.1f dB\n', ...
+        mat2str(interp1(fG, dCD, fV), 2), mat2str(interp1(fG, mean(dMed,2), fV), 2), ...
+        max(abs(dCD(fG <= 10000))));
+else
+    fprintf('  seção 7 pulada: arquivos do CD não estão em %s\n', pastaCD);
+end
+
 fprintf('\nPronto! Figuras salvas em: %s\n', pastaFigs);
 
 %% =========================== Funções ===========================
@@ -316,6 +374,13 @@ function [f, L] = lerInternet(arq)
     ok = ~isnan(f) & ~isnan(L);
     [f, iu] = unique(f(ok));
     L = L(ok);  L = L(iu);
+end
+
+function [f, L] = lerADA(arq)
+% Lê um arquivo .ADA do CD da B&K: uma linha de título e depois "frequência, magnitude em dB".
+    M = readmatrix(arq, 'FileType', 'text', 'Delimiter', ',', 'NumHeaderLines', 1);
+    M = M(all(~isnan(M), 2), :);
+    f = M(:,1);  L = M(:,2);
 end
 
 function [fc, L] = espectroNPS(x, fs)
@@ -350,6 +415,13 @@ end
 function formata(xl, yl, yLab, titulo)
     ax = gca;
     set(ax, 'XScale','log');  xlim(xl);  ylim(yl);
+    % marcas nos limites dos eixos e números por extenso (50, 100, 1000...), sem potências de 10
+    tk = [20 50 100 200 500 1000 2000 5000 10000 20000];
+    if xl(2)/xl(1) >= 1e3, tk = [100 1000 10000]; end   % faixa larga: menos marcas, para não encavalar
+    tk = unique([xl(1), tk(tk > xl(1) & tk < xl(2)), xl(2)]);
+    set(ax, 'XTick', tk, 'XTickLabel', string(tk));
+    ty = ax.YTick;  ty = ty(abs(ty - yl(1)) > 0.04*diff(yl) & abs(ty - yl(2)) > 0.04*diff(yl));
+    set(ax, 'YTick', unique([yl(1), ty, yl(2)]));
     grid on;  grid minor;  box on
     xlabel('Frequência (Hz)');  ylabel(yLab);
     title(titulo, 'FontWeight','bold');
