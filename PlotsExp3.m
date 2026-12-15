@@ -11,7 +11,8 @@
 %
 %  Processamento (roteiro, pós-processamento):
 %   - aplica o FC de cada orelha nas medições brutas;
-%   - RI = ita_divide_spk(medição, sweep estendido, 'mode','linear','regularization',[50 20000]);
+%   - RI = ita_divide_spk(medição, loopback, 'mode','linear','regularization',[50 20000]);
+%     (o loopback tira a resposta e a latência da placa: a RI já começa em t = 0)
 %   - janela híbrida (retangular + meia Hanning) e FRF da RI janelada.
 %
 %  Figuras (orelha esquerda e direita lado a lado, exceto as da internet):
@@ -63,12 +64,11 @@ cores   = lines(7);            % cores padrão do MATLAB
 % Janela híbrida: retangular até tRet e meia Hanning (descida) de tRet até tJan
 tRet = 5e-3;                   % fim da parte retangular (s)
 tJan = 10e-3;                  % fim da janela (s)
-tPre = 0.2e-3;                 % quanto da RI fica antes do pico (s)
 % Gráfico das RIs: 'uma' = só a reposição repRI; 'media' = média das reposições; 'todas' = as 3
 modoRI = 'uma';
 repRI  = 2;                    % reposição mostrada quando modoRI = 'uma'
 nfft = 2^15;                   % pontos da FFT da RI janelada (resolução fs/nfft)
-chL  = 1;  chR = 2;            % canais da medição bruta: orelha esquerda e direita
+chL  = 1;  chR = 2;  chLB = 3;  % canais da medição bruta: orelha esquerda, direita e loopback
 
 %% ===================== 1) Calibração (ajuste indireto) =====================
 C   = load(fullfile(pastaDados, arqCalib));
@@ -85,8 +85,8 @@ for o = 1:2
     hC = semilogx(fc, Lcom, 'b');                 % com FC desenhado primeiro...
     hS = semilogx(fc, Lsem, 'm');                 % ...e o sem FC por cima, para o pico aparecer
     hA = yline(97.1, '--k', 'LineWidth', 1);
-    formata([20 20000], [0 105], 'Nível de pressão sonora (dB ref. 20 uPa)', ...
-        sprintf('Ajuste indireto - %s. FC = %.4f', orelhas{o,3}, FC));
+    formata([20 20000], [0 105], 'Nível de pressão sonora (dB ref. 20 \muPa)', ...
+        regexprep(sprintf('Ajuste indireto - %s. FC = %.4f', orelhas{o,3}, FC), '(\d)\.(\d)', '$1,$2'));
     legend([hS hC hA], {'Sem FC', 'Com FC', 'Alvo: 97,1 dB'}, 'Location', 'northeast');
     axP = gca;
 
@@ -107,13 +107,15 @@ for o = 1:2
     stem(axI, fc(j), pSem, 'filled', 'Color', 'm', 'MarkerSize', 4);
     yline(axI, pAlvo, '--', 'Color', [0.4 0.4 0.4]);
     [pS1, k] = max(pSem);  pC1 = pCom(k);
-    text(axI, fc(j(k)), pC1, sprintf('  %.3f Pa', pC1), 'Color', 'b', 'FontSize', 7, 'VerticalAlignment', 'bottom');
-    text(axI, fc(j(k)), pS1, sprintf('  %.3f Pa', pS1), 'Color', 'm', 'FontSize', 7, 'VerticalAlignment', 'top');
+    text(axI, fc(j(k)), pC1, strrep(sprintf('  %.3f Pa', pC1), '.', ','), 'Color', 'b', 'FontSize', 7, 'VerticalAlignment', 'bottom');
+    text(axI, fc(j(k)), pS1, strrep(sprintf('  %.3f Pa', pS1), '.', ','), 'Color', 'm', 'FontSize', 7, 'VerticalAlignment', 'top');
     xlim(axI, [fc(j(1))-df/2, fc(j(end))+df/2]);      % pico no centro da caixa
     ylim(axI, [0 1.25*pAlvo]);
     xlabel(axI, 'Frequência (Hz)', 'FontSize', 7);  ylabel(axI, '|p| (Pa)', 'FontSize', 7);
     title(axI, 'Detalhe em 1 kHz', 'FontSize', 7, 'FontWeight', 'normal');
     axI.FontSize = 7;  axI.Toolbar.Visible = 'off';
+    axI.XTickLabel = strrep(string(axI.XTick), '.', ',');  % vírgula decimal
+    axI.YTickLabel = strrep(string(axI.YTick), '.', ',');
 
     % nível do tom de 1 kHz (para conferir a tabela do slide)
     fprintf('  %s: 1 kHz sem FC = %.1f dB (%.3f Pa) | com FC = %.1f dB (%.3f Pa) | correção = %.1f dB\n', ...
@@ -123,19 +125,18 @@ salva(fig, pastaFigs, 'calibracao');
 
 %% ===================== Respostas impulsivas e FRFs =====================
 % Para cada fone e reposição:
-%   medição bruta x FC  ->  desconvolução com o sweep  ->  RI completa
-%   A gravação tem a latência da placa de áudio, então o pico da RI não fica em t = 0.
-%   Por isso a RI é recortada a partir de tPre antes do pico (o mesmo recorte para L e R,
-%   para manter a sincronia entre as orelhas). Depois: janela híbrida -> FRF (dB).
+%   medição bruta x FC  ->  desconvolução com o loopback (roteiro)  ->  RI completa
+%   O loopback passa pela mesma placa que a medição, então a divisão tira a resposta e a
+%   latência da placa: a RI já começa em t = 0, com L e R sincronizadas.
+%   Depois: primeiros tJan da RI -> janela híbrida -> FRF (dB).
 % A FRF é suavizada e normalizada em 1 kHz; a "Média" é a média (em dB) das reposições.
 nF   = size(fones,1);
 rep  = cell(nF,2);   med = cell(nF,2);   fMed = cell(nF,1);
 for i = 1:nF
     S    = load(fullfile(pastaDados, fones{i,2}));
     nRep = numel(S.medicoes_brutas);
-    sw   = S.sweep_mono;
-    fs   = sw.samplingRate;
-    nRet = round(tRet*fs);  nJan = round(tJan*fs);  nPre = round(tPre*fs);
+    fs   = S.medicoes_brutas{1}.samplingRate;
+    nRet = round(tRet*fs);  nJan = round(tJan*fs);
     janela = [ones(nRet,1); 0.5*(1 + cos(pi*(0:nJan-nRet-1)'/(nJan-nRet)))];   % retangular + meia Hanning
     t   = (0:nJan-1)'/fs;
     RIs = zeros(nJan, nRep, 2);                      % amostras x reposição x orelha
@@ -145,10 +146,8 @@ for i = 1:nF
         if i == 1 && k == 1
             fprintf('Medição bruta: %d canais, %d amostras\n', size(td,2), nT);
         end
-        % sweep estendido com zeros até o tamanho da gravação
-        x  = sw.timeData;  x = x(:,1);
-        if numel(x) < nT, x(end+1:nT) = 0; else, x = x(1:nT); end
-        s1 = itaAudio();  s1.samplingRate = fs;  s1.timeData = x;
+        % loopback gravado junto com as orelhas (mesmo tamanho da gravação)
+        s1 = itaAudio();  s1.samplingRate = fs;  s1.timeData = td(:, chLB);
         % RI completa de cada orelha (com o FC)
         hFull = zeros(nT, 2);
         for o = 1:2
@@ -158,13 +157,11 @@ for i = 1:nF
             RI = ita_divide_spk(m1, s1, 'mode', 'linear', 'regularization', fLim);
             hh = RI.timeData;  hFull(:,o) = hh(1:nT, 1);
         end
-        % recorte a partir de tPre antes do pico (mesmo recorte para L e R)
-        [~, ip] = max(max(abs(hFull), [], 2));
-        i0 = max(1, ip - nPre);
-        i1 = min(nT, i0 + nJan - 1);
-        seg = zeros(nJan, 2);  seg(1:i1-i0+1, :) = hFull(i0:i1, :);
+        % primeiros tJan da RI (o loopback já tirou a latência)
+        seg = hFull(1:nJan, :);
         RIs(:,k,:) = reshape(seg, nJan, 1, 2);
-        fprintf('  %s, rep. %d: pico da RI em %.2f ms (latência)\n', fones{i,1}, k, (ip-1)/fs*1e3);
+        [pk, ip] = max(abs(seg));
+        fprintf('  %s, rep. %d: pico da RI em %.2f / %.2f ms, %.2f / %.2f Pa (L / R)\n', fones{i,1}, k, (ip-1)/fs*1e3, pk);
         % FRF da RI janelada
         for o = 1:2
             H = fft(seg(:,o) .* janela, nfft);
@@ -335,7 +332,7 @@ if exist(fullfile(pastaCD, 'LFR_L.ADA'), 'file')
     semilogx(fL, LL, 'Color', cores(4,:), 'LineWidth', 1.4);
     semilogx(fR, LR, 'Color', cores(5,:), 'LineWidth', 1.4);
     semilogx(fD, LD, '--', 'Color', [0.45 0.45 0.45], 'LineWidth', 1.2);
-    formata([20 20000], [-10 25], 'Magnitude (dB)', 'Orelhas do HATS - CD de fábrica (2009)');
+    formata([20 20000], [-10 25], 'Resposta de campo livre (dB)', 'Orelhas do HATS - CD de fábrica (2009)');
     legend({'Campo livre, orelha L', 'Campo livre, orelha R', 'Campo difuso (típica)'}, 'Location', 'northwest');
 
     % diferença L - R: fábrica x medida (média dos quatro fones)

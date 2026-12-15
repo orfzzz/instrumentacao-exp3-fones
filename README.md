@@ -16,6 +16,8 @@ dados/
   cd_hats/                                  (não incluído) arquivos LFR_L.ADA, LFR_R.ADA e DFR.ADA do CD do HATS
 ```
 
+A RI de cada orelha é a medição (com o FC) dividida pelo canal `Loopback` gravado junto, por desconvolução linear regularizada (`ita_divide_spk`, 50 Hz a 20 kHz), como pede o roteiro. A divisão tira a resposta e a latência da placa, então a RI já começa em t = 0.
+
 Cada seção do script (`%%`) gera um grupo de figuras. Os slides da apresentação indicam, em cada gráfico, a seção que o gerou.
 
 ## Dados
